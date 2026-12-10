@@ -54,6 +54,9 @@ for a in range(nb_test):
     plt.legend()
     plt.pause(0.1)
 
+    # Save figure
+    # plt.savefig("../Figures/icpTest_{:02d}.png".format(a))
+
 
 time_elapsed = time.process_time() - time_start
 tErrors = np.sqrt(np.square(poseError[0, :]) + np.square(poseError[1, :]))
