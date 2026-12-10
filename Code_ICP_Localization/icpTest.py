@@ -29,7 +29,7 @@ for a in range(nb_test):
     refscan = scanList[idref]
     # Generate random displacement and applies it to the second scan
     randT = np.random.rand(2, 1) - 0.5
-    randR = 0.6*np.random.rand(1, 1) - 0.3
+    randR = 0.6*np.random.rand() - 0.3
     R = np.array([[math.cos(randR), -math.sin(randR)], [math.sin(randR), math.cos(randR)]])
     scan = datasets.transform_scan(scanOriginal, R, randT)
 
