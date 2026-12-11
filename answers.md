@@ -856,6 +856,9 @@ Referências da Q3: ICP original ❌ (pico 0,58); só Q2 (0 / 0,9) ✅ (pico 0,4
 - O filtro de pontos próximos (Q1) serve mais para o tempo do que para a precisão.
 - Na localização, o erro de **rotação** é o mais grave: ele passa para todos os scans seguintes e se acumula.
 
+### Melhor resultado
+O melhor resultado foi o matching um-para-um, que remove diretamente os pontos sem correspondência (a principal fonte de erro identificada), sem parâmetro a ajustar, com a menor deriva de rotação e a maior robustez na localização; em translação, ele empata com o melhor corte r, dentro da precisão do teste.
+
 ### Configuração recomendada
 - **icpTest (precisão):** um-para-um + r = 0,95 (0,156 m, σ = 2,5 mm), ou `minDist = 0,045` + r = 0,9 + Q4 0,105 (0,157 m, σ = 3,1 mm). As diferenças entre as melhores configurações (1–3 mm) são menores do que este teste consegue separar.
 - **icpLocalization:** um-para-um sozinho com `step = 5`: sem parâmetro e o menor pico de residual (0,38 m).
