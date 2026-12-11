@@ -551,25 +551,149 @@ Configuração: `minDist = 0,045`, `r = 0,9`.
 
 ## Questão 4: Filtragem por distâncias similares entre vizinhos
 
-### Ideia / método
-- Que quantidade é comparada entre pares vizinhos? Qual é o limiar?
-- ...
+### Ideia
+- O ICP procura uma transformação rígida (rotação + translação).
+- Uma transformação rígida não muda a distância entre dois pontos.
+- Então, se dois pontos vizinhos de `dat` estão bem associados, a distância entre eles é igual à distância entre os pontos associados em `ref`.
+- Se essas duas distâncias são muito diferentes, pelo menos um dos dois matchings está errado.
+
+### Método
+- Vizinhos = pontos **consecutivos** de `dat` (na ordem do laser).
+- Para cada par de vizinhos $(i, i+1)$:
+  - $d_{dat} = |p_i - p_{i+1}|$ (distância em `dat`)
+  - $d_{ref} = |q_i - q_{i+1}|$ (distância entre os pontos associados em `ref`)
+  - o par é bom se $|d_{dat} - d_{ref}| <$ limiar.
+- Um ponto **fica** se pelo menos um dos seus dois pares (com o vizinho da esquerda ou da direita) é bom.
+- O filtro é aplicado a cada iteração, logo depois da busca dos vizinhos mais próximos e **antes** do corte r da Q2.
+- O `meandist` continua calculado sobre todos os pares (mesma decisão da Q2).
+
+### Onde o filtro age no ICP
+- O loop do ICP não muda. O filtro só muda **quais pares** entram no cálculo da transformação.
+- Os pares que ficam são usados para calcular os centróides e a matriz $C$.
+- Cada par "vota" na rotação dentro de $C$. Um par errado vota numa rotação errada.
+- Sem os pares errados, $C$ fica mais correta, e a SVD dá uma rotação e uma translação melhores a cada iteração.
+- Isso tem dois efeitos: a pose final fica mais perto da verdade, e o ICP cai menos em mínimos locais.
+- A transformação é aplicada em todos os pontos, inclusive nos descartados naquela iteração.
+- O icpTest só **mede** essa melhora (erro de pose), porque é o único caso em que conhecemos a pose verdadeira.
+
+### Escolha da faixa do limiar
+Script: `analysePairDistances.py`.
+- Repete os sorteios dos 20 primeiros testes do icpTest (seed 0).
+- Alinha cada scan com o ICP (r = 0,9, que não teve nenhuma falha na Q2).
+- Com os scans alinhados, quase todos os matchings estão certos.
+- Mede $|d_{dat} - d_{ref}|$ para todos os pares de vizinhos (9200 pares).
+
+![Diferença das distâncias entre vizinhos depois do alinhamento](Figures/pair_distance_diff.png)
+
+| p25 | p50 | p75 | p90 | p95 | p99 |
+|---|---|---|---|---|---|
+| 0,002 m | 0,009 m | 0,023 m | 0,050 m | 0,105 m | 0,31 m |
+
+| Limiar | Pares aceitos (scans alinhados) |
+|---|---|
+| 0,01 m | 54% |
+| 0,02 m | 71% |
+| 0,05 m | 90% |
+| 0,1 m | 95% |
+| 0,2 m | 98% |
+
+- Mesmo com os scans alinhados, a diferença não é zero.
+- Motivo: `ref` é amostrado. O vizinho mais próximo não é exatamente o mesmo ponto físico. O erro é da ordem do espaçamento entre pontos (mediana ~2 cm, ver Q1).
+- A maior parte dos pares fica entre 1 mm e 5 cm.
+- A cauda acima de ~0,1 m (~5% dos pares) são provavelmente matchings errados (partes vistas só por um scan, bordas de objetos).
+- O pico em $10^{-4}$ são diferenças praticamente nulas (agrupadas ali por causa do eixo log).
+- Conclusão: 0,01 e 0,02 m são pequenos demais (descartam muitos pares bons). A faixa razoável é **0,05 a 0,1 m**.
+- Limiares testados: os percentis do histograma, **p50 = 0,009**, **p75 = 0,023**, **p90 = 0,05** e **p95 = 0,105 m** (com os scans alinhados, aceitam ~50%, 75%, 90% e 95% dos pares).
+- Limitação: o alinhamento usado é a estimativa do ICP, não a pose verdadeira (que não é conhecida para os scans de referência).
 
 ### Código
 ```python
-# colar aqui
+def remove_inconsistent_matchings(dat, index, ref, threshold):
+    """
+    Remove points that have discrepant distances to their neighbors in 
+    the data scan in comparison to the distances between the 
+    corresponding points in the reference scan.
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    ref : 2xM array of reference points
+    threshold : maximum allowed difference in distance between neighboring points
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    keep : boolean mask of the kept points (to filter other arrays, e.g. distance)
+    """
+    # Compute the distances between neighboring points in the data scan
+    dat_distances = np.linalg.norm(np.diff(dat, axis=1), axis=0)
+
+    # Compute the distances between the corresponding points in the reference scan
+    ref_distances = np.linalg.norm(np.diff(ref[:, index], axis=1), axis=0)
+
+    # Compute the absolute difference in distances
+    distance_diff = np.abs(dat_distances - ref_distances)
+
+    # ok_pair[k] is True if the pair of neighbors (k, k+1) is consistent (size N-1)
+    ok_pair = distance_diff < threshold
+
+    # A point is kept if it is consistent with at least one of its neighbors:
+    left = np.concatenate(([False], ok_pair))
+    right = np.concatenate((ok_pair, [False]))
+    keep = left | right  # boolean mask of size N
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+# Dentro do loop do icp(), logo depois do tree.query e do meandist:
+        if threshold_pairwise > 0.0:
+            dat_cons, index, keep = remove_inconsistent_matchings(dat_filt, index, ref, threshold_pairwise)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_cons = dat_filt
+        # ... depois vem o corte r da Q2, usando dat_cons
 ```
 
 ### Resultados
 
-| Limiar | Erro transl. (var) | Erro rot. (var) | Tempo (s) |
-|---|---|---|---|
-| sem filtro | | | |
-| | | | |
-| | | | |
+Protocolo final (seed 0, 100 testes), `minDist = 0`, `r = 1` (só o filtro da Q4). Falha = residual final > 0,1 m.
+
+| Limiar | Percentil | Erro transl. (var) | σ transl. | Erro rot. (var) | Tempo ICP | Falhas |
+|---|---|---|---|---|---|---|
+| sem filtro (baseline) | | 0,1852 (1,736e-04) | 0,013 | 0,0152 (3,442e-05) | 5,5 ms | 0 |
+| 0,009 | p50 | 0,2084 (2,034e-02) | 0,143 | 0,0187 (2,761e-03) | 24,2 ms | 7 |
+| 0,023 | p75 | **0,1671** (2,324e-03) | 0,048 | **0,0093** (2,369e-03) | 9,9 ms | 2 |
+| 0,05 | p90 | 0,1825 (1,888e-04) | 0,014 | 0,0157 (3,943e-05) | 7,2 ms | 0 |
+| 0,105 | p95 | 0,1820 (1,548e-04) | 0,012 | 0,0151 (3,867e-05) | 6,9 ms | 0 |
+
+Combinado com os melhores da Q1 e Q2 (`minDist = 0,045`, `r = 0,9`):
+
+| Limiar | Percentil | Erro transl. (var) | σ transl. | Erro rot. (var) | Tempo ICP | Falhas |
+|---|---|---|---|---|---|---|
+| sem filtro Q4 | | 0,1594 (2,680e-05) | 0,0052 | 0,0080 (1,471e-05) | 6,7–6,9 ms | 0 |
+| 0,009 | p50 | 0,2291 (4,374e-02) | 0,209 | 0,0923 (7,114e-02) | 16,9 ms | 22 |
+| 0,023 | p75 | 0,1978 (3,023e-02) | 0,174 | 0,0324 (1,161e-02) | 15,9 ms | 7 |
+| 0,05 | p90 | 0,1576 (1,036e-05) | 0,0032 | **0,0053** (7,801e-06) | 15,5 ms | 0 |
+| **0,105** | p95 | **0,1565** (**9,500e-06**) | **0,0031** | 0,0067 (7,374e-06) | 8,5 ms | 0 |
 
 ### Análise
-- ...
+- **0,05 e 0,105 (p90, p95):** quase não mudam nada. O erro cai ~3 mm, bem menos que um desvio padrão. O tempo sobe ~25–30%. O filtro é seguro, mas quase inútil sozinho.
+- **0,023 (p75):** é o único que melhora a média (0,167 m, perto do r = 0,9 da Q2, 0,158 m) e reduz bem a rotação. Mas aparecem 2 falhas, e a variância sobe ~13×. Mesmo padrão da Q2 com r pequeno.
+- **0,009 (p50):** joga fora metade dos pares bons (como o histograma previa). Sobram poucos pares, 7 falhas, e o ICP fica 4× mais lento.
+- **Tempo:** sempre sobe. O filtro em si é barato (vetorizado), mas o ICP precisa de mais iterações.
+- **Por que o filtro só age com limiar pequeno:**
+  - Pense num ponto de uma parede que só `dat` vê (a parte da parede fora do campo de visão de `ref`).
+  - Esse ponto e o seu vizinho são associados ao **mesmo** ponto de `ref` (a ponta da parede).
+  - Então $d_{ref} \approx 0$ e $d_{dat} \approx$ espaçamento (~2 cm): a diferença é ~2 cm.
+  - Só um limiar ≤ ~0,02 m pega esses pares. Com 0,05 ou 0,105, eles passam.
+- **Comparação com a Q2:** o filtro da Q4 detecta pares **incoerentes entre si**. Mas os pontos sem correspondência muitas vezes são **coerentes**: caem juntos no mesmo lugar errado. O corte r da Q2 pega esses pontos pela distância grande. Por isso a Q2 funcionou melhor.
+- **Combinado com `minDist = 0,045` e `r = 0,9`:**
+  - Com limiar pequeno (0,009 e 0,023), fica **muito pior**: 22 e 7 falhas. Os dois filtros juntos (corte r + Q4) tiram pares demais, e o ICP cai em mínimos locais.
+  - Com 0,05 e 0,105, melhora um pouco: o erro médio cai ~2–3 mm (0,159 → 0,157 m) e a variância cai ~60% (σ de 5,2 para 3,1 mm). Nenhuma falha.
+  - O melhor é **0,105 (p95)**: menor erro médio e menor variância de todos os testes do TP. Custo: o ICP fica ~25% mais lento (6,8 → 8,5 ms).
+  - O 0,05 deu 15,5 ms (bem mais lento que o 0,105). Foi uma única execução; não sei se é ruído ou mais iterações.
+- **Conclusão da Q4:** sozinho, o filtro quase não ajuda (ou falha, com limiar pequeno). Junto com o corte r, um limiar largo (p95 = 0,105 m) dá um pequeno ganho de precisão e estabilidade, com custo de tempo. O ganho é bem menor que o da Q2.
 
 ---
 
