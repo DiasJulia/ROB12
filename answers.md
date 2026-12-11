@@ -496,9 +496,9 @@ Filtro de pontos com o valor escolhido na Q1, `minDist = 0,045` (p75). (Uma prim
 
 | Configuração | `minDist` | `r` | Qualidade visual | Residual final (último ICP) | Figura |
 |---|---|---|---|---|---|
-| ICP original | 0 | 1.0 | ruim: paredes em "leque" e duplicadas, mapa girado; pouco melhor que a odometria | 0.531 | `icp_localization_minDist_0.0_r_1.0_step_5.png` |
+| ICP original | 0 | 1.0 | ruim: deriva angular acumulada (paredes duplicadas e giradas, mapa girado); pouco melhor que a odometria | 0.531 | `icp_localization_minDist_0.0_r_1.0_step_5.png` |
 | só Q2 | 0 | 0.9 | **boa**: paredes finas, retas e ortogonais; corredores coerentes | 0.233 | `icp_localization_minDist_0.0_r_0.9_step_5.png` |
-| só Q1 | 0.045 | 1.0 | ruim, parecida com o ICP original (leque, paredes duplicadas) | 0.689 | `icp_localization_minDist_0.045_r_1.0_step_5.png` |
+| só Q1 | 0.045 | 1.0 | ruim, parecida com o ICP original (deriva angular acumulada, paredes duplicadas) | 0.689 | `icp_localization_minDist_0.045_r_1.0_step_5.png` |
 | Q1 + Q2 | 0.045 | 0.9 | **boa**, praticamente igual a "só Q2" | 0.009 | `icp_localization_minDist_0.045_r_0.9_step_5.png` |
 
 | ICP original (`minDist` = 0, r = 1) | Só Q2 (`minDist` = 0, r = 0,9) |
@@ -510,9 +510,10 @@ Filtro de pontos com o valor escolhido na Q1, `minDist = 0,045` (p75). (Uma prim
 | ![só Q1](Figures/icp_localization_minDist_0.045_r_1.0_step_5.png) | ![Q1 + Q2](Figures/icp_localization_minDist_0.045_r_0.9_step_5.png) |
 
 *Rascunho de observações:*
-- O corte de matchings (r = 0,9) é o que faz a diferença: sem ele, o mapa sai em "leque"; com ele, a planta fica reconhecível.
+- **Deriva angular acumulada** = a mesma parede aparece várias vezes, cada cópia um pouco mais girada que a anterior. Acontece quando alguns ICPs erram a rotação: como cada scan é corrigido em relação ao anterior, o erro passa para todos os scans seguintes e vai se somando.
+- O corte de matchings (r = 0,9) é o que faz a diferença: sem ele, o mapa sofre deriva angular acumulada; com ele, a planta fica reconhecível.
 - O filtro de pontos (Q1) quase não muda a qualidade, coerente com a Q1 (efeito pequeno na precisão).
-- Com o ICP original, alguns ICPs erram, e o erro de **rotação** se propaga para todo o resto do mapa (paredes giradas em leque).
+- Com o ICP original, alguns ICPs erram, e o erro de **rotação** se propaga para todo o resto do mapa (deriva angular acumulada: paredes duplicadas e giradas).
 - Os residuais têm picos nos **mesmos trechos** em todas as configurações (por volta do 52º ao 61º ICP e do 155º ao 158º; o maior pico chega a 0,99 m com Q1 + Q2 e 0,88 m só com Q1): são trechos difíceis da trajetória, provavelmente curvas ou rotações no lugar, em que o robô gira muito em 5 scans. Com r = 0,9, os picos diminuem, mas continuam.
 - Mesmo com r = 0,9, aparecem alguns scans desalinhados (pontos em ciano na diagonal, perto de x ≈ 1–3), provavelmente de um desses trechos difíceis.
 
@@ -704,6 +705,29 @@ Combinado com os melhores da Q1 e Q2 (`minDist = 0,045`, `r = 0,9`):
 - Esses pares são coerentes entre si, então passam pelo filtro de vizinhos da Q4.
 - Ideia: um ponto de `ref` só pode ser par de **um** ponto de `dat`.
 
+### Verificação da hipótese: quantos duplicados existem e onde?
+Script: `analyseDuplicates.py`.
+- Mesmo protocolo do `analysePairDistances.py`: 20 primeiros testes do icpTest (seed 0), alinhados com ICP r = 0,9.
+- Depois do alinhamento, cada ponto de `dat` é associado ao vizinho mais próximo em `ref`.
+- "Duplicado" = ponto cujo par em `ref` também é usado por um ponto mais próximo (é o ponto que o filtro um-para-um removeria).
+
+![Distância de matching: duplicados × únicos](Figures/duplicate_matchings.png)
+
+| Medida (9220 pontos) | Valor |
+|---|---|
+| Pontos duplicados | 36% |
+| Distância de matching mediana | duplicados 4,2 cm, únicos 1,0 cm |
+| Matchings longos (> 0,1 m, sem correspondência) | 12% dos pontos |
+| **Desses, quantos são duplicados** | **93%** |
+| Matchings curtos (≤ 0,1 m) que são duplicados | 28% |
+
+- **A hipótese está confirmada:** 93% dos pontos sem correspondência são duplicados. No histograma, quase toda a cauda acima de 0,1 m é vermelha.
+- Olhando um caso, os duplicados longos ficam nas **pontas das paredes** (partes vistas só por um dos scans).
+- **Mas o filtro também corta pares bons:** 28% dos matchings curtos são duplicados. Eles ficam nas regiões **densas perto do robô**, onde dois pontos corretos de `dat` caem no mesmo ponto de `ref`.
+- No total, a extensão descarta 36% dos pontos, e muitos estão certos.
+- Funciona mesmo assim porque os pares bons descartados estão em regiões que têm pontos de sobra (paredes densas e próximas): a transformação continua bem determinada. E quase todos os ruins (93%) são descartados.
+- Isso também explica por que, junto com a extensão, o r precisa ser alto (0,95): ela já corta bastante.
+
 ### Método
 - Quando vários pontos de `dat` apontam para o mesmo ponto de `ref`, fica só o **mais próximo**; os outros são descartados.
 - Implementação: percorrer os pares do mais próximo para o mais distante; um ponto de `ref` já usado não pode ser usado de novo.
@@ -780,10 +804,67 @@ Protocolo final (seed 0, 100 testes). U = matching um-para-um ligado.
   - melhor translação: extensão + r = 0,95.
   - As diferenças em translação entre as melhores configurações (1–3 mm) são menores do que este teste consegue separar (um único scan, viés de ~0,156 m da pose de referência manual).
 
+### Teste no `icpLocalization` (Q4 e extensão, `step = 5`)
+Mesma configuração da Q3 (`step = 5`, 168 ICPs). **Pico de residual** = o maior "mean point corresp. error" impresso entre os 168 ICPs da execução, ou seja, o ICP que terminou pior alinhado (sem contar o último, que varia muito e não representa o mapa). Mostra o quanto o método sofre nos trechos difíceis. Tempo de uma execução cada (o tempo varia bastante entre sessões).
+
+| minDist | r | Q4 | U | Mapa | Pico de residual | Residual final | Tempo por ICP | Figura |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1,0 | 0,105 | | ❌ deriva angular acumulada (igual ao ICP original) | 0,56 | 0,007 | 7,4 ms | `..._0.0_r_1.0_step_5_threshold_0.105_False.png` |
+| 0,045 | 1,0 | 0,105 | | ❌ deriva angular acumulada | 0,87 | 0,664 | 5,6 ms | `..._0.045_r_1.0_step_5_threshold_0.105_False.png` |
+| 0 | 0,9 | 0,105 | | ✅ boa (igual a "só Q2") | — | 0,234 | 7,1 ms | `..._0.0_r_0.9_step_5_threshold_0.105_False.png` |
+| 0,045 | 0,9 | 0,105 | | ✅ boa | 0,95 | 0,009 | 7,3–8,2 ms | `..._0.045_r_0.9_step_5_threshold_0.105_False.png` |
+| **0** | **1,0** | 0 | ✔ | ✅ **boa** | **0,38** | 1,277 | 9,7 ms | `..._0.0_r_1.0_step_5_threshold_0.0_True.png` |
+| 0,045 | 1,0 | 0 | ✔ | ✅ boa, algumas paredes tortas na sala de cima à esquerda | 0,86 | 1,170 | 7,1 ms | `..._0.045_r_1.0_step_5_threshold_0.0_True.png` |
+| 0,045 | 0,95 | 0 | ✔ | ✅ boa, paredes finas | 0,83 | 0,330 | 9,0 ms | `..._0.045_r_0.95_step_5_threshold_0.0_True.png` |
+| 0,045 | 0,9 | 0,105 | ✔ | ✅ boa | 0,83 | 1,038 | 10,6 ms | `..._0.045_r_0.9_step_5_threshold_0.105_True.png` |
+| 0,045 | 0,95 | 0,105 | ✔ | ✅ boa | 0,83 | 1,000 | 9,7 ms | `..._0.045_r_0.95_step_5_threshold_0.105_True.png` |
+
+Referências da Q3: ICP original ❌ (pico 0,58); só Q2 (0 / 0,9) ✅ (pico 0,42); Q1 + Q2 (0,045 / 0,9) ✅ (pico 0,99).
+
+| Só Q4 (0 / 1,0 / 0,105) | Só extensão (0 / 1,0 / U) |
+|---|---|
+| ![só Q4](Figures/icp_localization_minDist_0.0_r_1.0_step_5_threshold_0.105_False.png) | ![só extensão](Figures/icp_localization_minDist_0.0_r_1.0_step_5_threshold_0.0_True.png) |
+
+| Extensão + Q1 + r = 0,95 (0,045 / 0,95 / U) | Tudo junto (0,045 / 0,9 / 0,105 / U) |
+|---|---|
+| ![extensão + Q1 + r](Figures/icp_localization_minDist_0.045_r_0.95_step_5_threshold_0.0_True.png) | ![tudo junto](Figures/icp_localization_minDist_0.045_r_0.9_step_5_threshold_0.105_True.png) |
+
+*Rascunho de observações:*
+- **A Q4 sozinha não salva o mapa:** com r = 1, o mapa sofre deriva angular acumulada, com ou sem `minDist`. Confirma o icpTest: o filtro de vizinhos deixa passar os pontos sem correspondência.
+- **A extensão sozinha salva o mapa**, sem nenhum parâmetro: mesmo nível do r = 0,9 da Q3.
+- Com a extensão sozinha, o **pico de residual é o menor de todas as execuções** (0,38 m, contra 0,42 com só Q2 e 0,83–0,99 com `minDist`). Os trechos difíceis passam melhor.
+- Com `minDist = 0,045`, os picos sobem para ~0,83–0,86 em todas as configurações. Hipótese: com menos pontos, os trechos difíceis (curvas) ficam mais frágeis.
+- Extensão + `minDist` sem o r: mapa bom, mas com algumas paredes tortas na sala de cima. Com r = 0,95, elas ficam mais finas.
+- Tudo junto (Q1 + Q2 + Q4 + extensão) também dá um mapa bom, mas não visivelmente melhor, e é o mais lento (~10 ms por ICP).
+- **Conclusão:** no `icpLocalization`, a extensão sozinha é a configuração mais simples que funciona (sem parâmetro) e a mais robusta nos trechos difíceis. O preço é o tempo (~9,7 ms por ICP, por causa do laço em Python).
+
 ---
 
 ## Conclusão
-- ...
+
+### Resumo por questão
+- **Q1 (filtro de pontos próximos):** com `minDist = 0,045` m (p75 do espaçamento), o ICP fica ~14% mais rápido no icpTest, sem mudar a precisão de forma significativa. Mais que isso remove pontos demais.
+- **Q2 (manter uma fração r dos melhores pares):** é o filtro que mais melhora o resultado. Com r = 0,9, o erro de translação cai de 0,185 para 0,158 m e o desvio padrão de 13 para 3,5 mm, sem falhas. Com r pequeno (≤ 0,8), o ICP cai em mínimos locais.
+- **Q3 (localização):** o r = 0,9 é o que evita a deriva angular acumulada no mapa. O `step = 5` é o melhor custo-benefício: o mapa é tão bom quanto com `step = 1`, com um laço ~9× mais rápido, e degrada a partir de `step = 10`.
+- **Q4 (coerência entre vizinhos):** sozinho quase não ajuda, e com limiar pequeno causa falhas. Junto com Q1 e Q2, um limiar largo (0,105 m, p95) dá um pequeno ganho de precisão e estabilidade.
+- **Extensão (matching um-para-um):** resolve a fraqueza encontrada na Q4. Sozinha, faz o papel do r = 0,9 sem nenhum parâmetro, dá a melhor rotação do TP e o mapa mais robusto nos trechos difíceis do `icpLocalization`.
+
+### O que aprendemos
+- O principal problema do ICP neste dataset são os **pontos sem correspondência** (partes vistas só por um dos scans). Eles puxam o cálculo da transformação para o lado errado.
+- Todos os filtros que funcionaram atacam esse problema: o corte r (pela distância grande) e o um-para-um (pelos pontos que caem juntos no mesmo ponto de `ref`).
+- Filtrar demais também é ruim: com poucos pares, o ICP cai em mínimos locais. Os filtros juntos precisam ser mais leves do que cada um sozinho (por exemplo, r = 0,95 com o um-para-um).
+- O filtro de pontos próximos (Q1) serve mais para o tempo do que para a precisão.
+- Na localização, o erro de **rotação** é o mais grave: ele passa para todos os scans seguintes e se acumula.
+
+### Configuração recomendada
+- **icpTest (precisão):** um-para-um + r = 0,95 (0,156 m, σ = 2,5 mm), ou `minDist = 0,045` + r = 0,9 + Q4 0,105 (0,157 m, σ = 3,1 mm). As diferenças entre as melhores configurações (1–3 mm) são menores do que este teste consegue separar.
+- **icpLocalization:** um-para-um sozinho com `step = 5`: sem parâmetro e o menor pico de residual (0,38 m).
+
+### Limitações
+- O icpTest usa um único scan (o 55) e uma pose de referência estimada à mão: o viés de ~0,156 m que sobra vem dessa estimativa, não do ICP.
+- No `icpLocalization` não há pose verdadeira: a qualidade foi avaliada visualmente e pelos residuais.
+- O tempo varia bastante entre sessões (até ±50%); só as comparações feitas em sequência são confiáveis.
+- A árvore KD de `ref` é reconstruída a cada iteração (código original), embora `ref` não mude. Movê-la para fora do laço deixaria todas as versões mais rápidas.
 
 ## Anexo: código final de `icp.py`
 ```python
@@ -907,7 +988,35 @@ def remove_inconsistent_matchings(dat, index, ref, threshold):
 
     return dat_filt, index_filt, keep
 
-def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0):
+def remove_duplicate_matchings(dat, index, dist):
+    """
+    Remove points that are matched to the same reference point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances between the points and their matches
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+
+    # Create a boolean mask to keep track of which reference points have been matched
+    seen = np.zeros(np.max(index) + 1, dtype=bool)
+    keep = np.zeros(len(index), dtype=bool)
+
+    for i in np.argsort(dist):
+        idx = index[i]
+        if not seen[idx]:
+            keep[i] = True
+            seen[idx] = True
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0, unique_matchings=False):
     """
     ICP (iterative closest point) algorithm
     Simple ICP implementation for teaching purpose
@@ -918,6 +1027,7 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0)
     thres : threshold to stop ICP when correction is smaller
     minDist : minimum distance between points to filter, 0.0 means no filtering
     threshold_pairwise : threshold for pairwise distance comparison
+    unique_matchings : if True, remove duplicate matchings
     r : proportion of points to keep (0.0 to 1.0)
     - output
     R : rotation matrix
@@ -963,12 +1073,19 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0)
         distance, index = tree.query(dat_filt.T)
         meandist = np.mean(distance)
 
-        # ----- Remove inconsistent matchings based on pairwise distances
-        if threshold_pairwise > 0.0:
-            dat_cons, index, keep = remove_inconsistent_matchings(dat_filt, index, ref, threshold_pairwise)
+        # ----- Remove duplicate matchings
+        if unique_matchings:
+            dat_unique, index, keep = remove_duplicate_matchings(dat_filt, index, distance)
             distance = distance[keep]  # filter distance array to keep only the valid points
         else:
-            dat_cons = dat_filt
+            dat_unique = dat_filt
+
+        # ----- Remove inconsistent matchings based on pairwise distances
+        if threshold_pairwise > 0.0:
+            dat_cons, index, keep = remove_inconsistent_matchings(dat_unique, index, ref, threshold_pairwise)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_cons = dat_unique
 
         # ----------------------- TODO ------------------------
         # filter points matchings, keeping only the closest ones
