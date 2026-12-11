@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import icp
 import numpy as np
 import copy
+import time
 
 # Reading data
 #scanList = datasets.read_fr079(0)
@@ -20,7 +21,7 @@ odomScanList = copy.deepcopy(scanList)
 
 # Parameters for scan processing
 minScan = 1
-step = 5
+step = 1
 maxScan = len(scanList)-step
 
 # Init displays
@@ -40,12 +41,15 @@ ax2.axis([-5.5, 12.5, -12.5, 6.5])
 ax2.set_title('Pose after ICP correction')
 plt.pause(0.1)
 
+minDist = 0.045  # minimum distance between points to filter, 0.0 means no filtering
+r = 0.9  # proportion of points to keep (0.0 to 1.0)
 
+time_start = time.process_time()
 for a in range(minScan, maxScan, step):
     s1 = scanList[a]
     s2 = scanList[a+step]
     # perform ICP
-    R, t, error = icp.icp(s1, s2, 200, 1e-7)
+    R, t, error = icp.icp(s1, s2, 200, 1e-7, minDist, r)
 
     # correct future scans
     for b in range((a+step), maxScan, step):
@@ -57,8 +61,10 @@ for a in range(minScan, maxScan, step):
     ax1.scatter(odomScanList[a+step]["pose"][0], odomScanList[a+step]["pose"][1], color=c, s=3)
     ax2.scatter(scanList[a+step]["x"], scanList[a+step]["y"], color=c, s=1)
     ax2.scatter(scanList[a+step]["pose"][0], scanList[a+step]["pose"][1], color=c, s=3)
-    plt.pause(0.1)
+    #plt.pause(0.1)
+time_elapsed = time.process_time() - time_start
+print("ICP localization done in {:.2f} seconds".format(time_elapsed))
 
-plt.savefig('ICPLocalization.png')
+plt.savefig("../Figures/icp_localization_minDist_{}_r_{}_step_{}.png".format(minDist, r, step))
 print("Press Q in figure to finish...")
 plt.show()

@@ -490,12 +490,37 @@ r = 1.0 → Mean (var) translation error : 1.852329e-01 (1.735503e-04)
 - r: ...
 
 ### Resultados visuais
+#### Efeito dos filtros (`step = 5`, 168 ICPs)
+Filtro de pontos com o valor escolhido na Q1, `minDist = 0,045` (p75). (Uma primeira rodada com 0,013 deu mapas visualmente iguais aos de 0,045.)
 
-| step | Parâmetros de filtro | Tempo total (s) | Qualidade visual (comentário) | Figura |
-|---|---|---|---|---|
-| | | | | `fig_...png` |
-| | | | | |
-| | | | | |
+| Configuração | `minDist` | `r` | Qualidade visual | Residual final (último ICP) | Tempo do laço (s) | Figura |
+|---|---|---|---|---|---|---|
+| ICP original | 0 | 1.0 | ruim: paredes em "leque" e duplicadas, mapa girado; pouco melhor que a odometria | 0.531 | 1,44 | `icp_localization_minDist_0.0_r_1.0_step_5.png` |
+| só Q2 | 0 | 0.9 | **boa**: paredes finas, retas e ortogonais; corredores coerentes | 0.233 | 1,72 | `icp_localization_minDist_0.0_r_0.9_step_5.png` |
+| só Q1 | 0.045 | 1.0 | ruim, parecida com o ICP original (leque, paredes duplicadas) | 0.689 | 1,48 | `icp_localization_minDist_0.045_r_1.0_step_5.png` |
+| Q1 + Q2 | 0.045 | 0.9 | **boa**, praticamente igual a "só Q2" | 0.009 | 1,64 | `icp_localization_minDist_0.045_r_0.9_step_5.png` |
+
+| ICP original (`minDist` = 0, r = 1) | Só Q2 (`minDist` = 0, r = 0,9) |
+|---|---|
+| ![ICP original](Figures/icp_localization_minDist_0.0_r_1.0_step_5.png) | ![só Q2](Figures/icp_localization_minDist_0.0_r_0.9_step_5.png) |
+
+| Só Q1 (`minDist` = 0,045, r = 1) | Q1 + Q2 (`minDist` = 0,045, r = 0,9) |
+|---|---|
+| ![só Q1](Figures/icp_localization_minDist_0.045_r_1.0_step_5.png) | ![Q1 + Q2](Figures/icp_localization_minDist_0.045_r_0.9_step_5.png) |
+
+*Rascunho de observações:*
+- O corte de matchings (r = 0,9) é o que faz a diferença: sem ele, o mapa sai em "leque"; com ele, a planta fica reconhecível.
+- O filtro de pontos (Q1) quase não muda a qualidade, coerente com a Q1 (efeito pequeno na precisão).
+- Com o ICP original, alguns ICPs erram, e o erro de **rotação** se propaga para todo o resto do mapa (paredes giradas em leque).
+- Os residuais têm picos nos **mesmos trechos** em todas as configurações (por volta do 52º ao 61º ICP e do 155º ao 158º; o maior pico chega a 0,99 m com Q1 + Q2 e 0,88 m só com Q1): são trechos difíceis da trajetória, provavelmente curvas ou rotações no lugar, em que o robô gira muito em 5 scans. Com r = 0,9, os picos diminuem, mas continuam.
+- Mesmo com r = 0,9, aparecem alguns scans desalinhados (pontos em ciano na diagonal, perto de x ≈ 1–3), provavelmente de um desses trechos difíceis.
+- Tempo medido com `process_time` em volta do laço inteiro (ICP + correção dos scans futuros + `scatter`), 1 execução cada. O r = 0,9 deixa o laço ~20% mais lento (1,44 → 1,72 s), coerente com a Q2. O filtro de pontos não deixa o laço mais rápido quando usado sozinho (1,44 → 1,48 s), mas economiza um pouco junto com o r = 0,9 (1,72 → 1,64 s). As diferenças são pequenas para 1 execução e incluem a correção e o `scatter`; o tempo só do ICP vai ser medido com `perf_counter` na variação do `step`.
+- *Falta:* variar o `step`.
+
+#### Efeito do `step`
+| step | Nº de ICPs | Configuração | Tempo total ICP (s) | Qualidade visual | Figura |
+|---|---|---|---|---|---|
+| | | | | | |
 
 ### Análise
 - Efeito de `step` (o que muda entre scans consecutivos quando `step` aumenta?):
