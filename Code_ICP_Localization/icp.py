@@ -80,7 +80,45 @@ def remove_bad_matchings(dat, index, dist, r):
 
     return dat_filt, index_filt
 
-def icp(model, data, maxIter, thres, minDist=0.0, r=1.0):
+def remove_inconsistent_matchings(dat, index, ref, threshold):
+    """
+    Remove points that have discrepant distances to their neighbors in 
+    the data scan in comparison to the distances between the 
+    corresponding points in the reference scan.
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    ref : 2xM array of reference points
+    threshold : maximum allowed difference in distance between neighboring points
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    keep : boolean mask of the kept points (to filter other arrays, e.g. distance)
+    """
+    # Compute the distances between neighboring points in the data scan
+    dat_distances = np.linalg.norm(np.diff(dat, axis=1), axis=0)
+
+    # Compute the distances between the corresponding points in the reference scan
+    ref_distances = np.linalg.norm(np.diff(ref[:, index], axis=1), axis=0)
+
+    # Compute the absolute difference in distances
+    distance_diff = np.abs(dat_distances - ref_distances)
+
+    # ok_pair[k] is True if the pair of neighbors (k, k+1) is consistent (size N-1)
+    ok_pair = distance_diff < threshold
+
+    # A point is kept if it is consistent with at least one of its neighbors:
+    left = np.concatenate(([False], ok_pair))
+    right = np.concatenate((ok_pair, [False]))
+    keep = left | right  # boolean mask of size N
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0):
     """
     ICP (iterative closest point) algorithm
     Simple ICP implementation for teaching purpose
@@ -90,6 +128,7 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0):
     maxIter : maximum number of ICP iterations
     thres : threshold to stop ICP when correction is smaller
     minDist : minimum distance between points to filter, 0.0 means no filtering
+    threshold_pairwise : threshold for pairwise distance comparison
     r : proportion of points to keep (0.0 to 1.0)
     - output
     R : rotation matrix
@@ -135,15 +174,22 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0):
         distance, index = tree.query(dat_filt.T)
         meandist = np.mean(distance)
 
+        # ----- Remove inconsistent matchings based on pairwise distances
+        if threshold_pairwise > 0.0:
+            dat_cons, index, keep = remove_inconsistent_matchings(dat_filt, index, ref, threshold_pairwise)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_cons = dat_filt
+
         # ----------------------- TODO ------------------------
         # filter points matchings, keeping only the closest ones
         # you have to modify :
         # - 'dat_matched' with the points
         # - 'index' with the corresponding point index in ref
         if r < 1.0:
-            dat_matched, index = remove_bad_matchings(dat_filt, index, distance, r)
+            dat_matched, index = remove_bad_matchings(dat_cons, index, distance, r)
         else:
-            dat_matched = dat_filt
+            dat_matched = dat_cons
 
         # ----- Compute transform
 
