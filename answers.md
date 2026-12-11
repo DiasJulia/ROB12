@@ -474,6 +474,17 @@ r = 1.0 → Mean (var) translation error : 1.852329e-01 (1.735503e-04)
 
 ## Questão 3: `icpLocalization` com o melhor setting
 
+### Entendendo o `icpLocalization.py`
+- **Quais scans são alinhados:** `s1` e `s2` estão separados por 5 scans, definidos no `step`. A referência é o `s1`, e o `s2` é alinhado sobre ele.
+- **Por que corrigir todos os scans futuros:** os próximos scans têm que partir dessa nova posição. A pose de odometria de todos os scans seguintes carrega o mesmo erro que o `s2` tinha, então a correção `R, t` é aplicada a todos eles. Assim, o próximo ICP já começa de uma posição corrigida (o `s2` corrigido vira o `s1` da próxima iteração), e a movimentação vai sendo incrementada desse jeito.
+- **Número de ICPs:** o dataset U2IS completo tem 845 scans. Com `step = 5`, o ICP roda **168 vezes** (`range(1, 840, 5)`).
+- **Acúmulo de erros:** cada scan é alinhado só com o anterior, sem mapa e sem fechamento de laço. Os erros se acumulam: um erro na trajetória se propaga para a frente, para todos os scans seguintes. Um erro de rotação é ainda pior, porque o deslocamento que ele causa cresce com a distância percorrida depois dele.
+
+### Efeito esperado do `step` (antes dos testes)
+- **`step` pequeno:** consome muito poder computacional (mais ICPs para percorrer o mesmo trajeto), e o erro dos ICPs se acumula (mais elos na cadeia, cada um com um pequeno erro).
+- **`step` grande:** a sobreposição entre os scans é pequena, ou seja, menos pares dão match (mais pontos sem correspondência). O deslocamento a ser corrigido é muito grande, então há mais chance de cair em mínimos locais. Como cada scan depende do anterior, uma única falha estraga todo o resto do mapa.
+- **Ligação com a Q2:** o r = 0,9 foi escolhido com o `icpTest`, onde a fração de pontos sem correspondência parecia ser ~10%. Com `step` grande, essa fração deve aumentar. *(A verificar: o r ideal muda com o `step`?)*
+
 ### Configuração usada
 - Filtro de pontos: ...
 - r: ...
