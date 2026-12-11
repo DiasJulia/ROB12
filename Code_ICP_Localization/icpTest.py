@@ -46,8 +46,9 @@ for a in range(nb_test):
 
     # perform ICP
     minDist = 0.0  # minimum distance between points to filter, 0.0 means no filtering
+    r = 0.7  # proportion of points to keep (0.0 to 1.0)
     icp_time_start = time.perf_counter()
-    R, t, error = icp.icp(refscan, scan, 200, 1e-7, minDist)
+    R, t, error = icp.icp(refscan, scan, 200, 1e-7, minDist, r)
     icp_time_elapsed = time.perf_counter() - icp_time_start
     icp_total_time += icp_time_elapsed
 
@@ -63,7 +64,7 @@ for a in range(nb_test):
 
     # Save figure
     if a % 10 == 0:
-        plt.savefig("../Figures/icpTest_{:.0f}_{:02d}.png".format(minDist*1000, a))
+        plt.savefig("../Figures/icpTest_{:.0f}_{:.0f}_{:02d}.png".format(r*100, minDist*1000, a))
 
 
 time_elapsed = time.process_time() - time_start

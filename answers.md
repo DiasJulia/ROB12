@@ -124,7 +124,7 @@ Mean computation time : 0.089063
 
 Comentários sobre o baseline:
 - **Erro de translação grande, mas estável (viés):** ~0,19 m em média, com desvio padrão de apenas ~1 cm ($\sqrt{\text{var}} \approx \sqrt{1{,}5\times10^{-4}} \approx 0{,}012$ m). O erro é quase o mesmo em todos os testes, então é um **erro sistemático**, e não falha do ICP.
-- **Origem do viés:** o ICP alinha o scan 55 sobre os pontos do scan de referência, que estão posicionados pela **odometria** (que tem deriva). Além disso, `scanTruePose` é uma **estimativa manual** da pose verdadeira. Mesmo um alinhamento perfeito mostraria esse "erro".
+- **Origem do viés:** o ICP alinha o scan 55 sobre os pontos do scan de referência, que estão posicionados pela **odometria** (que tem deriva). Além disso, `scanTruePose` é uma **estimativa manual** da pose verdadeira. Mesmo um alinhamento perfeito mostraria esse "erro". *(Revisado na Q2: com r = 0,9 o erro médio cai para 0,158 m, com desvio padrão de 3,5 mm, então uma parte desse viés vinha dos pontos sem correspondência, e não só da odometria.)*
 - **Consequência para a análise:** nenhum filtro vai levar o erro médio a ~0. Para comparar as variantes, o mais informativo é a **variação em relação ao baseline** e o **desvio padrão / variância**, que mostram a robustez (uma convergência ruim num dos testes aumenta muito a variância).
 - **Residual de correspondência (0,027 a 0,069 m):** ele não vai a zero mesmo depois da convergência, por causa dos **pontos sem correspondência real** no outro scan (partes do ambiente vistas por um scan e não pelo outro). Como o scan de referência é sorteado (`idref` entre 0 e 49), a sobreposição com o scan 55 muda de um teste para outro, e o residual muda junto. O ruído do laser só contribui com uma parte constante.
 - **Variabilidade entre execuções:** com só 10 testes por execução, a variância muda bastante de uma execução para outra (1,1e-04 a 2,3e-04). Por isso **cada configuração foi rodada pelo menos 3 vezes** (4 no caso do baseline) e os resultados foram tirados pela média.
@@ -326,7 +326,42 @@ Mean computation time : 0.018594
 - **Efeito no erro de rotação:** as três versões filtradas têm erro de rotação um pouco maior (0,018 a 0,0195 rad contra 0,0152 rad, ≈ +0,2°). A diferença ainda é menor que um desvio padrão (~0,006 rad), mas aparece nos três casos. Uma hipótese: os pontos densos perto do robô, removidos pelo filtro, ajudavam a restringir a rotação.
 - **Residual (mean point corresp. error):** sobe com o filtro (~0,065 → ~0,073 m). Isso **não** indica um alinhamento pior: o filtro remove justamente os pontos densos e próximos, que têm distâncias de correspondência pequenas. A média passa a ser feita sobre pontos mais esparsos e mais distantes, então o residual não é comparável entre configurações diferentes.
 - **Limites deste teste:** o caso é "fácil": é sempre o mesmo scan (55), com perturbações moderadas, e o baseline já converge bem em todos os testes. O ganho esperado da densidade uniforme (não deixar as regiões densas dominarem) pode aparecer mais em casos difíceis, como na Q3.
-- **Valor escolhido:** nenhum valor melhora a precisão de forma significativa. A escolha é então um **compromisso com o tempo**: **`minDist = 0,045 m` (p75)** é o único que deixa o ICP mais rápido que o baseline, mesmo pagando o custo do filtro. Ele usa menos da metade dos pontos, a variação do erro de translação (+6 mm) fica dentro do desvio padrão, e ele tem a melhor variância de rotação entre os filtrados. O **p25 (0,013 m)** é o que menos altera o erro, mas fica mais lento que não filtrar.
+- **Valor escolhido:** **r = 0,9**. É o melhor em **todas** as métricas de precisão: menor erro médio (translação e rotação), menor variância (inclusive menor que a do baseline) e nenhuma falha em 100 testes. O custo é ~1,7× o tempo (9,5 contra 5,7 ms). Valores menores (≤ 0,8) começam a gerar falhas de convergência sem melhorar a média.
+
+### Por que a variância piora a partir de r = 0,8
+**1. Uma única falha basta para explicar a variância.**
+- Com r = 0,8, a média (0,1604 m) é só 2,7 mm maior que com r = 0,9 (0,1577 m), mas a variância é **118×** maior.
+- Supondo que os outros 99 testes dão ~0,158 m (como com r = 0,9), o teste que falhou teria erro ≈ 0,158 + 100 × 0,0027 ≈ **0,43 m**.
+- Um único teste a ~0,27 m da média contribui com ≈ 0,27² / 100 ≈ 7×10⁻⁴ m² para a variância. Isso é da mesma ordem dos 1,5×10⁻³ m² medidos (o resto vem dos testes bons, que também ficam um pouco mais espalhados).
+- Conclusão: a variância não sobe porque **todos** os testes pioram um pouco, e sim porque **um teste** converge para o lugar errado. A variância é muito sensível a falhas raras.
+
+**2. Por que essa falha aparece com r = 0,8 e não com r = 0,9.** *(hipótese)*
+- O corte só ajuda se descartar os pares **errados** (pontos sem correspondência real).
+- Se a fração de pontos sem correspondência for da ordem de ~10%, então r = 0,9 descarta mais ou menos **só** esses pontos.
+- Com r = 0,8, o corte passa a descartar também **pares corretos**: os 10% a mais são bons pares que, naquele momento, estão um pouco mais longe.
+- Nas primeiras iterações, os scans ainda estão desalinhados. Os pares "mais próximos" nesse momento podem ser coincidências (paredes diferentes que se cruzam), e não as correspondências corretas.
+- Com r menor, sobram menos pares para "votar" na transformação, e um grupo de pares errados que concordam entre si pode dominar a seleção.
+- O ICP então converge para um **mínimo local**: uma posição errada em que os pares selecionados ficam todos próximos, e o algoritmo "se convence" de que convergiu.
+- Por isso as falhas aparecem em testes específicos (o 13 e o 73), que provavelmente têm um deslocamento inicial maior ou uma geometria mais ambígua.
+- *Para verificar a hipótese dos ~10%:* medir, no baseline já convergido, que fração dos pares tem distância bem acima do típico.
+
+### Tópicos para elaborar (rascunho em frases simples)
+- O ICP original usa todos os pares, inclusive os pontos que não existem no outro scan.
+- Esses pontos sem correspondência têm as maiores distâncias e puxam a transformação para o lado errado.
+- Cortar os piores pares (r < 1) remove a maior parte deles.
+- Com r = 0,9, o erro médio cai 15% em translação e 58% em rotação.
+- Com r = 0,9, o desvio padrão cai de 13 mm para 3,5 mm.
+- O erro fica quase igual em todos os testes, então os ~0,158 m restantes são o viés da referência (odometria + pose manual).
+- Parte do "viés" do baseline (~2,7 cm) vinha, na verdade, dos pontos sem correspondência.
+- Abaixo de r = 0,9, aparecem falhas de convergência.
+- Uma falha isolada é suficiente para multiplicar a variância.
+- Quanto menor o r, mais falhas: 1 (0,8), 1 (0,7), 3 (0,6), ~39 (0,4), quase todas (0,2).
+- Com r pequeno, sobram poucos pares, e eles podem ser os errados nas primeiras iterações.
+- O ICP pode então convergir para um mínimo local (posição errada).
+- Os testes que falham mudam com r, então a convergência fica sensível perto desses valores.
+- Todo corte aumenta o tempo, provavelmente por precisar de mais iterações.
+- O r = 0,9 custa ~1,7× o tempo do baseline (9,5 contra 5,7 ms).
+- O r = 0,9 é o melhor compromisso: precisão melhor, robustez melhor e tempo aceitável.
 
 ---
 
@@ -346,22 +381,94 @@ Mesmo assim, o residual é só um indicador secundário. A comparação entre va
 
 ### Código
 ```python
-# colar aqui o trecho de dat_matched / index
+def remove_bad_matchings(dat, index, dist, r):
+    """
+    Remove points that are too far from their matching point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances to the matching points
+    r : proportion of points to keep (0.0 to 1.0)
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+    # Compute the distance threshold to keep the closest r proportion of points
+    limit = np.percentile(dist, r*100)
+    keep_indices = np.where(dist <= limit)[0]
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep_indices]
+    index_filt = index[keep_indices]
+
+    return dat_filt, index_filt
 ```
 
-### Resultados
+No loop de `icp()` (novo parâmetro `r=1.0`, onde 1 = sem filtro):
+```python
+        # ----- Find nearest Neighbors for each point, using kd-trees for speed
+        tree = KDTree(ref.T)
+        distance, index = tree.query(dat_filt.T)
+        meandist = np.mean(distance)
 
-| r | Erro transl. (var) | Erro rot. (var) | Tempo (s) | Nº iterações (opcional) |
-|---|---|---|---|---|
-| 1.0 | | | | |
-| | | | | |
-| | | | | |
-| | | | | |
+        if r < 1.0:
+            dat_matched, index = remove_bad_matchings(dat_filt, index, distance, r)
+        else:
+            dat_matched = dat_filt
+```
+A transformação calculada com `dat_matched` é aplicada a **todos** os pontos de `dat_filt`: os pares descartados numa iteração podem voltar a ser selecionados na seguinte.
+
+### Resultados
+Protocolo final (seed 0, 100 testes), **sem filtro de pontos** (`minDist = 0`) para isolar o efeito de r.
+
+| r | Erro transl. [m] (var) | σ transl. [m] | Erro rot. [rad] (var) | σ rot. [rad] | Tempo ICP [ms] | Testes com residual > 0,1 m* |
+|---|---|---|---|---|---|---|
+| 1.0 (baseline) | 0.1852 (1.736e-04) | 0.013 | 0.0152 (3.442e-05) | 0.006 | 5.7 | 0 |
+| **0.9** | **0.1577** (1.240e-05) | **0.0035** | **0.0063** (8.598e-06) | **0.0029** | 9.5 | **0** |
+| 0.8 | 0.1604 (1.464e-03) | 0.038 | 0.0073 (2.322e-04) | 0.015 | 10.6 | 1 |
+| 0.7 | 0.1603 (2.569e-03) | 0.051 | 0.0093 (1.629e-03) | 0.040 | 13.5 | 1 |
+| 0.6 | 0.1681 (6.368e-03) | 0.080 | 0.0127 (2.490e-03) | 0.050 | 18.8 | 3 |
+| 0.4 | 0.2299 (1.727e-02) | 0.131 | 0.0752 (7.732e-03) | 0.088 | 21.5 | ~39 |
+| 0.2 | 0.3320 (2.600e-02) | 0.161 | 0.1314 (8.250e-03) | 0.091 | 10.5 | quase todos |
+
+\* Indicador aproximado de **falha de convergência**: no baseline, o residual fica sempre entre 0,026 e 0,070 m. Um residual acima de 0,1 m indica que o scan convergiu para a posição errada.
+
+<details>
+<summary>Saídas finais</summary>
+
+```
+r = 0.2 → Mean (var) translation error : 3.320462e-01 (2.600467e-02)
+          Mean (var) rotation error : 1.314141e-01 (8.249592e-03)
+          Mean ICP time : 0.010536
+r = 0.4 → Mean (var) translation error : 2.299419e-01 (1.726515e-02)
+          Mean (var) rotation error : 7.520002e-02 (7.732320e-03)
+          Mean ICP time : 0.021515
+r = 0.6 → Mean (var) translation error : 1.680912e-01 (6.368086e-03)
+          Mean (var) rotation error : 1.267130e-02 (2.489561e-03)
+          Mean ICP time : 0.018772
+r = 0.7 → Mean (var) translation error : 1.602751e-01 (2.569057e-03)
+          Mean (var) rotation error : 9.267391e-03 (1.629493e-03)
+          Mean ICP time : 0.013473
+r = 0.8 → Mean (var) translation error : 1.603760e-01 (1.463766e-03)
+          Mean (var) rotation error : 7.285101e-03 (2.321735e-04)
+          Mean ICP time : 0.010646
+r = 0.9 → Mean (var) translation error : 1.577493e-01 (1.239697e-05)
+          Mean (var) rotation error : 6.325506e-03 (8.597771e-06)
+          Mean ICP time : 0.009495
+r = 1.0 → Mean (var) translation error : 1.852329e-01 (1.735503e-04)
+          Mean (var) rotation error : 1.518132e-02 (3.442402e-05)
+          Mean ICP time : 0.005685
+```
+</details>
 
 ### Análise
-- Por que remover matchings ruins ajuda (ou não)?
-- O que acontece quando r fica muito pequeno?
-- Valor escolhido:
+*(rascunho: revisar e completar)*
+- **Por que cortar ajuda:** com r = 0,9, o erro médio de translação cai de 0,185 para **0,158 m** (−15%), e o de rotação cai para menos da metade (0,015 → **0,006 rad**). Os 10% de pares descartados são justamente os de maior distância: em grande parte, **pontos sem correspondência real** (partes do ambiente vistas só por um dos scans). No ICP original, eles puxam os centróides e a matriz $C$ para o lado errado. Sem eles, a pose fica mais perto da verdade.
+- **O "viés" não vinha só da odometria:** no baseline, o erro de ~0,185 m foi atribuído à odometria e à pose verdadeira estimada à mão. Com o corte, o erro **médio** cai abaixo disso, então uma parte desse viés era causada pelo próprio ICP, por causa dos pontos sem correspondência. Com r = 0,9, o desvio padrão cai para **3,5 mm** (contra 13 mm no baseline): o erro passa a ser quase idêntico em todos os testes. Os ~0,158 m restantes são, provavelmente, o viés "verdadeiro" (odometria + pose de referência manual). A variação do baseline vinha da quantidade de pontos sem correspondência, que muda com o scan de referência sorteado.
+- **Variância e falhas:** com r = 0,9, a variância **diminui** (−93% em translação, −75% em rotação) e não há nenhuma falha. A partir de r = 0,8, a variância **aumenta** à medida que r diminui. A causa são as falhas de convergência (residual > 0,1 m): 1 teste com r = 0,8, 1 com 0,7, 3 com 0,6, ~39 com 0,4 e quase todos com 0,2. Como os 100 testes são os mesmos (seed), dá para comparar teste a teste: o 13º falha com r = 0,8 e 0,6; o 73º falha com 0,7 e 0,6. As falhas não são "monotônicas" por teste, o que mostra que perto desses valores a convergência fica sensível à seleção dos pares nas primeiras iterações.
+- **O que acontece com r pequeno:** nas primeiras iterações, os scans ainda estão desalinhados, e os pares "mais próximos" não são necessariamente os corretos. Com r pequeno, o ICP usa só um pequeno grupo de pares que **concordam entre si**, mesmo que errados, e converge para um mínimo local. Além disso, com poucos pares, eles podem ficar concentrados numa só região (uma parede), o que deixa a translação ao longo dela mal determinada.
+- **Tempo:** todo corte aumenta o tempo, e o aumento cresce quando r diminui (5,7 → 9,5 → 10,6 → 13,5 → 18,8 → 21,5 ms para r = 1 → 0,4). O custo do `percentile` a cada iteração é pequeno, então o aumento vem principalmente de **mais iterações**: como o conjunto de pares mantidos muda de uma iteração para outra, o `meandist` demora mais a estabilizar. A exceção é r = 0,2 (10,5 ms), possivelmente porque o ICP para cedo num mínimo errado. (Para confirmar, seria preciso contar as iterações.)
+- **Valor escolhido:** **r = 0,8**. Tem o menor erro médio em translação e rotação, ao custo de uma falha em 100 testes e de ~2× o tempo. Valores menores pioram tanto o erro quanto a robustez.
 
 ---
 

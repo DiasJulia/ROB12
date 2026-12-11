@@ -58,7 +58,29 @@ def remove_close_points(dat, minDist):
 
     return dat_filt
 
-def icp(model, data, maxIter, thres, minDist=0.0):
+def remove_bad_matchings(dat, index, dist, r):
+    """
+    Remove points that are too far from their matching point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances to the matching points
+    r : proportion of points to keep (0.0 to 1.0)
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+    # Compute the distance threshold to keep the closest r proportion of points
+    limit = np.percentile(dist, r*100)
+    keep_indices = np.where(dist <= limit)[0]
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep_indices]
+    index_filt = index[keep_indices]
+
+    return dat_filt, index_filt
+
+def icp(model, data, maxIter, thres, minDist=0.0, r=1.0):
     """
     ICP (iterative closest point) algorithm
     Simple ICP implementation for teaching purpose
@@ -68,6 +90,7 @@ def icp(model, data, maxIter, thres, minDist=0.0):
     maxIter : maximum number of ICP iterations
     thres : threshold to stop ICP when correction is smaller
     minDist : minimum distance between points to filter, 0.0 means no filtering
+    r : proportion of points to keep (0.0 to 1.0)
     - output
     R : rotation matrix
     t : translation vector
@@ -117,8 +140,10 @@ def icp(model, data, maxIter, thres, minDist=0.0):
         # you have to modify :
         # - 'dat_matched' with the points
         # - 'index' with the corresponding point index in ref
-        dat_matched = dat_filt
-
+        if r < 1.0:
+            dat_matched, index = remove_bad_matchings(dat_filt, index, distance, r)
+        else:
+            dat_matched = dat_filt
 
         # ----- Compute transform
 
