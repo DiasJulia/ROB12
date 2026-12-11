@@ -697,10 +697,317 @@ Combinado com os melhores da Q1 e Q2 (`minDist = 0,045`, `r = 0,9`):
 
 ---
 
+## Extensão: matching um-para-um
+
+### Motivação
+- Na Q4, vimos que os pontos sem correspondência caem **juntos** no mesmo ponto de `ref` (por exemplo, a ponta de uma parede vista só por um scan).
+- Esses pares são coerentes entre si, então passam pelo filtro de vizinhos da Q4.
+- Ideia: um ponto de `ref` só pode ser par de **um** ponto de `dat`.
+
+### Método
+- Quando vários pontos de `dat` apontam para o mesmo ponto de `ref`, fica só o **mais próximo**; os outros são descartados.
+- Implementação: percorrer os pares do mais próximo para o mais distante; um ponto de `ref` já usado não pode ser usado de novo.
+- Aplicado a cada iteração, logo depois da busca dos vizinhos, **antes** da Q4 e do corte r.
+- Sem parâmetro para ajustar (só liga/desliga: `unique_matchings=True`).
+
+### Código
+```python
+def remove_duplicate_matchings(dat, index, dist):
+    """
+    Remove points that are matched to the same reference point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances between the points and their matches
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+
+    # Create a boolean mask to keep track of which reference points have been matched
+    seen = np.zeros(np.max(index) + 1, dtype=bool)
+    keep = np.zeros(len(index), dtype=bool)
+
+    for i in np.argsort(dist):
+        idx = index[i]
+        if not seen[idx]:
+            keep[i] = True
+            seen[idx] = True
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+# Dentro do loop do icp(), logo depois do tree.query e do meandist:
+        if unique_matchings:
+            dat_unique, index, keep = remove_duplicate_matchings(dat_filt, index, distance)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_unique = dat_filt
+        # ... depois vêm a Q4 (com dat_unique) e o corte r
+```
+
+### Resultados
+Protocolo final (seed 0, 100 testes). U = matching um-para-um ligado.
+
+| Configuração (minDist / r / Q4) | U | Erro transl. (var) | σ transl. | Erro rot. (var) | Falhas | Tempo ICP |
+|---|---|---|---|---|---|---|
+| 0 / 1,0 / 0 (baseline) | | 0,1852 (1,736e-04) | 0,0132 | 0,0152 (3,442e-05) | 0 | 4,8 ms |
+| 0 / 1,0 / 0 | ✔ | **0,1582** (1,236e-05) | 0,0035 | **0,0041** (7,552e-06) | 0 | 13,7 ms |
+| 0,045 / 1,0 / 0 | ✔ | 0,1626 (3,140e-05) | 0,0056 | **0,0035** (3,989e-06) | 0 | 7,3 ms |
+| 0 / 0,9 / 0 (Q2) | | 0,1577 (1,240e-05) | 0,0035 | 0,0063 (8,598e-06) | 0 | 9,2 ms |
+| 0,045 / 0,9 / 0,105 (melhor sem extensão) | | 0,1565 (9,500e-06) | 0,0031 | 0,0067 (7,374e-06) | 0 | ~8 ms |
+| 0 / 0,95 / 0 | ✔ | **0,1561** (6,176e-06) | **0,0025** | 0,0051 (8,844e-06) | 0 | 15,0 ms |
+| 0 / 0,97 / 0 | ✔ | 0,1569 (8,054e-06) | 0,0028 | 0,0053 (9,076e-06) | 0 | 16,8 ms |
+| 0,045 / 0,95 / 0 | ✔ | 0,1584 (1,033e-05) | 0,0032 | 0,0061 (8,704e-06) | 0 | 11,2 ms |
+| 0 / 0,9 / 0 | ✔ | 0,1580 (8,186e-04) | 0,0286 | 0,0070 (4,337e-04) | 1 | 21,0 ms |
+| 0,045 / 0,9 / 0 | ✔ | 0,1593 (6,682e-04) | 0,0258 | 0,0075 (4,055e-04) | 1 | 15,6 ms |
+| 0,045 / 0,9 / 0,105 | ✔ | 0,1675 (4,293e-03) | 0,0655 | 0,0129 (1,803e-03) | 3 | 17,4 ms |
+| 0 / 1,0 / 0,105 | ✔ | 0,1566 (9,776e-06) | 0,0031 | 0,0062 (9,475e-06) | 0 | 12,5 ms |
+
+### Análise
+- **Sozinha, a extensão faz o papel do r = 0,9:** mesmo erro (0,158 m) e mesma variância, sem nenhum parâmetro para ajustar.
+- Ela não precisa saber quantos pontos não têm correspondência: descarta exatamente os duplicados, que mudam de um par de scans para outro.
+- **Melhor rotação do TP:** 0,0035–0,0041 rad, contra 0,0063 com r = 0,9. Os pontos que caíam na ponta da parede puxavam a rotação.
+- **Junto com o r:** funciona, mas só com r **alto** (0,95–0,97). A extensão já tira boa parte dos pares ruins, então o r só precisa tirar o que sobra. Com r = 0,95: 0,1561 m e σ = 2,5 mm, o melhor resultado em translação do TP, sem falhas.
+- Com r = 0,9, os dois cortes juntos tiram pares demais, e as falhas voltam (1 a 3), como na Q2 com r pequeno.
+- Junto com a Q4 (0,105) e r = 1: resultado parecido com o da extensão sozinha. A Q4 não acrescenta muito.
+- **Tempo:** sobe (4,8 → 13,7 ms), porque a função usa um laço em Python sobre os pontos em cada iteração. Com `minDist = 0,045`, há metade dos pontos e o tempo cai para 7,3 ms. Dá para vetorizar com `np.unique`.
+- **Escolha:**
+  - melhor rotação e sem parâmetro: extensão sozinha (com ou sem `minDist`);
+  - melhor translação: extensão + r = 0,95.
+  - As diferenças em translação entre as melhores configurações (1–3 mm) são menores do que este teste consegue separar (um único scan, viés de ~0,156 m da pose de referência manual).
+
+---
+
 ## Conclusão
 - ...
 
 ## Anexo: código final de `icp.py`
 ```python
-# colar a função icp completa no final
+"""
+ Simple 2D ICP implementation
+ author: David Filliat
+"""
+
+import numpy as np
+from scipy.spatial import KDTree
+import math
+
+
+# A few helper function
+
+def angle_wrap(a):
+    """
+    Keep angle between -pi and pi
+    """
+    return np.fmod(a + np.pi, 2*np.pi ) - np.pi
+
+
+def mean_angle(angleList):
+    """
+    Compute the mean of a list of angles
+    """
+
+    mcos = np.mean(np.cos(angleList))
+    msin = np.mean(np.sin(angleList))
+
+    return math.atan2(msin, mcos)
+
+def remove_close_points(dat, minDist):
+    """
+    Remove points that are too close to each other
+    - input
+    dat : 2xN array of points
+    minDist : minimum distance between points
+    - output
+    dat_filt : 2xM array of filtered points
+    """
+
+    # Create a KDTree for the points
+    tree = KDTree(dat.T)
+    index_track = np.zeros(dat.shape[1], dtype=bool)  # Track which points have been removed
+
+    # Choose the reference point and find all points that are closer than minDist
+    for i in range(dat.shape[1]):
+        x = dat[:, i]
+        if index_track[i]:
+            continue
+
+        index = tree.query_ball_point(x, minDist)
+
+        index.remove(i)  # remove the reference point from the list of points to remove
+
+        index_track[index] = True  # mark the points to remove
+
+    # Create the filtered array of points
+    dat_filt = dat[:, ~index_track]
+
+    return dat_filt
+
+def remove_bad_matchings(dat, index, dist, r):
+    """
+    Remove points that are too far from their matching point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances to the matching points
+    r : proportion of points to keep (0.0 to 1.0)
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+    # Compute the distance threshold to keep the closest r proportion of points
+    limit = np.percentile(dist, r*100)
+    keep_indices = np.where(dist <= limit)[0]
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep_indices]
+    index_filt = index[keep_indices]
+
+    return dat_filt, index_filt
+
+def remove_inconsistent_matchings(dat, index, ref, threshold):
+    """
+    Remove points that have discrepant distances to their neighbors in 
+    the data scan in comparison to the distances between the 
+    corresponding points in the reference scan.
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    ref : 2xM array of reference points
+    threshold : maximum allowed difference in distance between neighboring points
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    keep : boolean mask of the kept points (to filter other arrays, e.g. distance)
+    """
+    # Compute the distances between neighboring points in the data scan
+    dat_distances = np.linalg.norm(np.diff(dat, axis=1), axis=0)
+
+    # Compute the distances between the corresponding points in the reference scan
+    ref_distances = np.linalg.norm(np.diff(ref[:, index], axis=1), axis=0)
+
+    # Compute the absolute difference in distances
+    distance_diff = np.abs(dat_distances - ref_distances)
+
+    # ok_pair[k] is True if the pair of neighbors (k, k+1) is consistent (size N-1)
+    ok_pair = distance_diff < threshold
+
+    # A point is kept if it is consistent with at least one of its neighbors:
+    left = np.concatenate(([False], ok_pair))
+    right = np.concatenate((ok_pair, [False]))
+    keep = left | right  # boolean mask of size N
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0):
+    """
+    ICP (iterative closest point) algorithm
+    Simple ICP implementation for teaching purpose
+    - input
+    model : scan taken as the reference position
+    data : scan to align on the model
+    maxIter : maximum number of ICP iterations
+    thres : threshold to stop ICP when correction is smaller
+    minDist : minimum distance between points to filter, 0.0 means no filtering
+    threshold_pairwise : threshold for pairwise distance comparison
+    r : proportion of points to keep (0.0 to 1.0)
+    - output
+    R : rotation matrix
+    t : translation vector
+    meandist : mean point distance after convergence
+    """
+
+    print('Running ICP, ', end='')
+
+    # Various inits
+    olddist = float("inf")  # residual error
+    maxRange = 10  # limit on the distance of points used for ICP
+
+    # Create array of x and y coordinates of valid readings for reference scan
+    valid = model["ranges"] < maxRange
+    ref = np.array([model["x"], model["y"]])
+    ref = ref[:, valid]
+
+    # Create array of x and y coordinates of valid readings for processed scan
+    valid = data["ranges"] < maxRange
+    dat = np.array([data["x"], data["y"]])
+    dat = dat[:, valid]
+
+    # ----------------------- TODO ------------------------
+    # Filter data points too close to each other
+    # Put the result in dat_filt
+    if minDist > 0.0:
+        # print(dat.shape[1], "points before filtering, ", end='')
+        dat_filt = remove_close_points(dat, minDist)
+        # print(dat_filt.shape[1], "points after filtering")
+    else:
+        dat_filt = dat
+
+    # Initialize transformation to identity
+    R = np.eye(2)
+    t = np.zeros((2, 1))
+
+    # Main ICP loop
+    for iter in range(maxIter):
+
+        # ----- Find nearest Neighbors for each point, using kd-trees for speed
+        tree = KDTree(ref.T)
+        distance, index = tree.query(dat_filt.T)
+        meandist = np.mean(distance)
+
+        # ----- Remove inconsistent matchings based on pairwise distances
+        if threshold_pairwise > 0.0:
+            dat_cons, index, keep = remove_inconsistent_matchings(dat_filt, index, ref, threshold_pairwise)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_cons = dat_filt
+
+        # ----------------------- TODO ------------------------
+        # filter points matchings, keeping only the closest ones
+        # you have to modify :
+        # - 'dat_matched' with the points
+        # - 'index' with the corresponding point index in ref
+        if r < 1.0:
+            dat_matched, index = remove_bad_matchings(dat_cons, index, distance, r)
+        else:
+            dat_matched = dat_cons
+
+        # ----- Compute transform
+
+        # Compute point mean
+        mdat = np.mean(dat_matched, 1)
+        mref = np.mean(ref[:, index], 1)
+
+        # Use SVD for transform computation
+        C = np.transpose(dat_matched.T-mdat) @ (ref[:, index].T - mref)
+        u, s, vh = np.linalg.svd(C)
+        Ri = vh.T @ u.T
+        Ti = mref - Ri @ mdat
+
+        # Apply transformation to points
+        dat_filt = Ri @ dat_filt
+        dat_filt = np.transpose(dat_filt.T + Ti)
+
+        # Update global transformation
+        R = Ri @ R
+        t = Ri @ t + Ti.reshape(2, 1)
+
+        # Stop when no more progress
+        if abs(olddist-meandist) < thres:
+            break
+
+        # store mean residual error to check progress
+        olddist = meandist
+
+    print("finished with mean point corresp. error {:f}".format(meandist))
+
+    return R, t, meandist
 ```

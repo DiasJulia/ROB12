@@ -118,7 +118,35 @@ def remove_inconsistent_matchings(dat, index, ref, threshold):
 
     return dat_filt, index_filt, keep
 
-def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0):
+def remove_duplicate_matchings(dat, index, dist):
+    """
+    Remove points that are matched to the same reference point
+    - input
+    dat : 2xN array of points
+    index : array of indices of the matching points in ref
+    dist : array of distances between the points and their matches
+    - output
+    dat_filt : 2xK array of filtered points
+    index_filt : array of indices of the matching points in ref for the filtered points
+    """
+
+    # Create a boolean mask to keep track of which reference points have been matched
+    seen = np.zeros(np.max(index) + 1, dtype=bool)
+    keep = np.zeros(len(index), dtype=bool)
+
+    for i in np.argsort(dist):
+        idx = index[i]
+        if not seen[idx]:
+            keep[i] = True
+            seen[idx] = True
+
+    # Create the filtered arrays
+    dat_filt = dat[:, keep]
+    index_filt = index[keep]
+
+    return dat_filt, index_filt, keep
+
+def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0, unique_matchings=False):
     """
     ICP (iterative closest point) algorithm
     Simple ICP implementation for teaching purpose
@@ -129,6 +157,7 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0)
     thres : threshold to stop ICP when correction is smaller
     minDist : minimum distance between points to filter, 0.0 means no filtering
     threshold_pairwise : threshold for pairwise distance comparison
+    unique_matchings : if True, remove duplicate matchings
     r : proportion of points to keep (0.0 to 1.0)
     - output
     R : rotation matrix
@@ -174,12 +203,19 @@ def icp(model, data, maxIter, thres, minDist=0.0, r=1.0, threshold_pairwise=0.0)
         distance, index = tree.query(dat_filt.T)
         meandist = np.mean(distance)
 
-        # ----- Remove inconsistent matchings based on pairwise distances
-        if threshold_pairwise > 0.0:
-            dat_cons, index, keep = remove_inconsistent_matchings(dat_filt, index, ref, threshold_pairwise)
+        # ----- Remove duplicate matchings
+        if unique_matchings:
+            dat_unique, index, keep = remove_duplicate_matchings(dat_filt, index, distance)
             distance = distance[keep]  # filter distance array to keep only the valid points
         else:
-            dat_cons = dat_filt
+            dat_unique = dat_filt
+
+        # ----- Remove inconsistent matchings based on pairwise distances
+        if threshold_pairwise > 0.0:
+            dat_cons, index, keep = remove_inconsistent_matchings(dat_unique, index, ref, threshold_pairwise)
+            distance = distance[keep]  # filter distance array to keep only the valid points
+        else:
+            dat_cons = dat_unique
 
         # ----------------------- TODO ------------------------
         # filter points matchings, keeping only the closest ones
