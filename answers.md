@@ -486,19 +486,20 @@ r = 1.0 → Mean (var) translation error : 1.852329e-01 (1.735503e-04)
 - **Ligação com a Q2:** o r = 0,9 foi escolhido com o `icpTest`, onde a fração de pontos sem correspondência parecia ser ~10%. Com `step` grande, essa fração deve aumentar. *(A verificar: o r ideal muda com o `step`?)*
 
 ### Configuração usada
-- Filtro de pontos: ...
-- r: ...
+- Filtro de pontos: `minDist = 0,045` m (p75, escolhido na Q1)
+- r: `r = 0,9` (escolhido na Q2)
+- step: `step = 5` (168 ICPs), melhor custo-benefício (ver abaixo)
 
 ### Resultados visuais
 #### Efeito dos filtros (`step = 5`, 168 ICPs)
 Filtro de pontos com o valor escolhido na Q1, `minDist = 0,045` (p75). (Uma primeira rodada com 0,013 deu mapas visualmente iguais aos de 0,045.)
 
-| Configuração | `minDist` | `r` | Qualidade visual | Residual final (último ICP) | Tempo do laço (s) | Figura |
-|---|---|---|---|---|---|---|
-| ICP original | 0 | 1.0 | ruim: paredes em "leque" e duplicadas, mapa girado; pouco melhor que a odometria | 0.531 | 1,44 | `icp_localization_minDist_0.0_r_1.0_step_5.png` |
-| só Q2 | 0 | 0.9 | **boa**: paredes finas, retas e ortogonais; corredores coerentes | 0.233 | 1,72 | `icp_localization_minDist_0.0_r_0.9_step_5.png` |
-| só Q1 | 0.045 | 1.0 | ruim, parecida com o ICP original (leque, paredes duplicadas) | 0.689 | 1,48 | `icp_localization_minDist_0.045_r_1.0_step_5.png` |
-| Q1 + Q2 | 0.045 | 0.9 | **boa**, praticamente igual a "só Q2" | 0.009 | 1,64 | `icp_localization_minDist_0.045_r_0.9_step_5.png` |
+| Configuração | `minDist` | `r` | Qualidade visual | Residual final (último ICP) | Figura |
+|---|---|---|---|---|---|
+| ICP original | 0 | 1.0 | ruim: paredes em "leque" e duplicadas, mapa girado; pouco melhor que a odometria | 0.531 | `icp_localization_minDist_0.0_r_1.0_step_5.png` |
+| só Q2 | 0 | 0.9 | **boa**: paredes finas, retas e ortogonais; corredores coerentes | 0.233 | `icp_localization_minDist_0.0_r_0.9_step_5.png` |
+| só Q1 | 0.045 | 1.0 | ruim, parecida com o ICP original (leque, paredes duplicadas) | 0.689 | `icp_localization_minDist_0.045_r_1.0_step_5.png` |
+| Q1 + Q2 | 0.045 | 0.9 | **boa**, praticamente igual a "só Q2" | 0.009 | `icp_localization_minDist_0.045_r_0.9_step_5.png` |
 
 | ICP original (`minDist` = 0, r = 1) | Só Q2 (`minDist` = 0, r = 0,9) |
 |---|---|
@@ -514,18 +515,37 @@ Filtro de pontos com o valor escolhido na Q1, `minDist = 0,045` (p75). (Uma prim
 - Com o ICP original, alguns ICPs erram, e o erro de **rotação** se propaga para todo o resto do mapa (paredes giradas em leque).
 - Os residuais têm picos nos **mesmos trechos** em todas as configurações (por volta do 52º ao 61º ICP e do 155º ao 158º; o maior pico chega a 0,99 m com Q1 + Q2 e 0,88 m só com Q1): são trechos difíceis da trajetória, provavelmente curvas ou rotações no lugar, em que o robô gira muito em 5 scans. Com r = 0,9, os picos diminuem, mas continuam.
 - Mesmo com r = 0,9, aparecem alguns scans desalinhados (pontos em ciano na diagonal, perto de x ≈ 1–3), provavelmente de um desses trechos difíceis.
-- Tempo medido com `process_time` em volta do laço inteiro (ICP + correção dos scans futuros + `scatter`), 1 execução cada. O r = 0,9 deixa o laço ~20% mais lento (1,44 → 1,72 s), coerente com a Q2. O filtro de pontos não deixa o laço mais rápido quando usado sozinho (1,44 → 1,48 s), mas economiza um pouco junto com o r = 0,9 (1,72 → 1,64 s). As diferenças são pequenas para 1 execução e incluem a correção e o `scatter`; o tempo só do ICP vai ser medido com `perf_counter` na variação do `step`.
-- *Falta:* variar o `step`.
+
+#### Tempo de cálculo (`step = 5`, 168 ICPs)
+Tempo medido com `perf_counter`: só a chamada `icp.icp` (acumulada) e o laço inteiro (ICP + correção dos scans futuros + `scatter`). 3 execuções por configuração (faixa = mín–máx).
+
+| Configuração | `minDist` | `r` | Tempo por ICP (ms) | ICP total (s) | Laço total (s) |
+|---|---|---|---|---|---|
+| ICP original | 0 | 1.0 | 3,72–3,87 | 0,63–0,65 | 1,25–1,29 |
+| só Q1 | 0.045 | 1.0 | 3,74–3,83 | 0,63–0,64 | 1,28 |
+| só Q2 | 0 | 0.9 | 4,70–4,78 | 0,79–0,80 | 1,42–1,44 |
+| **Q1 + Q2** | 0.045 | 0.9 | **4,26–4,38** | 0,72–0,74 | 1,35–1,38 |
+
+*Rascunho de observações:*
+- O ICP é só **metade** do laço: o resto (~0,65 s, igual em todas as configurações) é a correção dos scans futuros e o display. A correção transforma todos os scans seguintes a cada passo, então o custo cresce com o quadrado do número de ICPs; é um custo desta implementação (bastaria guardar a pose acumulada e aplicar só no próximo scan).
+- O r = 0,9 deixa cada ICP ~25% mais lento (3,8 → 4,7 ms), menos que no icpTest (5,5 → 9,5 ms): no icpTest os scans estavam mais distantes um do outro, então havia mais pontos sem correspondência e mais iterações, e o corte é feito em toda iteração.
+- O filtro de pontos (Q1) mantém um pequeno ganho de tempo junto com o r = 0,9 (~8%), sem mudar a qualidade, então mantenho `minDist = 0,045`. (Ganho menor que no icpTest; mencionar só brevemente.)
 
 #### Efeito do `step`
-| step | Nº de ICPs | Configuração | Tempo total ICP (s) | Qualidade visual | Figura |
-|---|---|---|---|---|---|
-| | | | | | |
+Configuração: `minDist = 0,045`, `r = 0,9`.
+
+| step | Nº de ICPs | Tempo por ICP (ms) | ICP total (s) | Laço total (s) | Qualidade visual | Figura |
+|---|---|---|---|---|---|---|
+| 1 | 843 | 4,51 | ≈ 3,80 | 12,26 | boa; paredes um pouco mais grossas, sem os picos de residual (máx. 0,11 m) | `icp_localization_minDist_0.045_r_0.9_step_1.png` |
+| 5 | 168 | 4,26–4,38 | 0,72–0,74 | 1,35–1,38 | boa | `icp_localization_minDist_0.045_r_0.9_step_5.png` |
+| 10 | 84 | 5,88 | ≈ 0,49 | 0,85 | piorou: paredes duplicadas e levemente giradas, parte de cima confusa; picos de residual até 0,87 m | `icp_localization_minDist_0.045_r_0.9_step_10.png` |
 
 ### Análise
-- Efeito de `step` (o que muda entre scans consecutivos quando `step` aumenta?):
-- Efeito dos filtros:
-- **Compromisso proposto** (qualidade × tempo):
+- **Efeito do `step`:** quanto maior o `step`, mais distantes ficam os dois scans de cada ICP e menos ICPs são feitos. Com step pequeno, cada ICP é mais fácil (step 1 não tem nenhum pico de residual: máx. 0,11 m), mas são muito mais ICPs encadeados, e o custo cresce. O tempo por ICP quase não muda entre step 1 e 5 (4,5 e 4,3 ms), porque o critério de parada é o erro parar de evoluir, e não atingir um valor de erro; com step 10 ele sobe (5,9 ms), porque com scans mais distantes são precisas mais iterações.
+- **Custo da correção dos scans futuros:** o ICP total cresce linearmente com o nº de ICPs (0,73 → 3,8 s do step 5 para o 1), mas o resto do laço cresce muito mais (0,65 → 8,5 s), porque a correção transforma todos os scans seguintes a cada passo. É custo desta implementação.
+- **Limite de qualidade:** o mapa degrada **entre step 5 e step 10**: com step 10, aparecem paredes duplicadas e levemente giradas.
+- **Efeito dos filtros:** o r = 0,9 é o que salva o mapa; o `minDist` não muda a qualidade e dá um pequeno ganho de tempo junto com o r = 0,9.
+- **Compromisso proposto:** **step 5** com `minDist = 0,045` e `r = 0,9`, melhor custo-benefício: o mapa é visualmente tão bom quanto o do step 1, com um laço ~9× mais rápido (1,37 s contra 12,3 s). O step 1 só ganha em robustez (elimina os picos nos trechos difíceis), o que não aparece no mapa final; e a partir do step 10 a qualidade cai.
 
 ---
 

@@ -21,7 +21,7 @@ odomScanList = copy.deepcopy(scanList)
 
 # Parameters for scan processing
 minScan = 1
-step = 1
+step = 5
 maxScan = len(scanList)-step
 
 # Init displays
@@ -44,12 +44,17 @@ plt.pause(0.1)
 minDist = 0.045  # minimum distance between points to filter, 0.0 means no filtering
 r = 0.9  # proportion of points to keep (0.0 to 1.0)
 
-time_start = time.process_time()
+time_icp_total = 0.0
+
+time_start = time.perf_counter()
 for a in range(minScan, maxScan, step):
     s1 = scanList[a]
     s2 = scanList[a+step]
     # perform ICP
+    time_icp_start = time.perf_counter()
     R, t, error = icp.icp(s1, s2, 200, 1e-7, minDist, r)
+    time_icp_elapsed = time.perf_counter() - time_icp_start
+    time_icp_total += time_icp_elapsed
 
     # correct future scans
     for b in range((a+step), maxScan, step):
@@ -62,8 +67,10 @@ for a in range(minScan, maxScan, step):
     ax2.scatter(scanList[a+step]["x"], scanList[a+step]["y"], color=c, s=1)
     ax2.scatter(scanList[a+step]["pose"][0], scanList[a+step]["pose"][1], color=c, s=3)
     #plt.pause(0.1)
-time_elapsed = time.process_time() - time_start
-print("ICP localization done in {:.2f} seconds".format(time_elapsed))
+time_elapsed = time.perf_counter() - time_start
+print("ICP localization done in {:.2f} ms".format(1000*time_elapsed))
+steps = len(range(minScan, maxScan, step))
+print("Mean ICP time per step: {:.2f} ms".format(1000*time_icp_total/steps))
 
 plt.savefig("../Figures/icp_localization_minDist_{}_r_{}_step_{}.png".format(minDist, r, step))
 print("Press Q in figure to finish...")
