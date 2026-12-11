@@ -26,6 +26,9 @@ maxScan = len(scanList)-step
 # Init displays
 f, (ax1, ax2) = plt.subplots(1, 2, sharey=True,figsize=(14, 7))
 
+# Define random seed for reproducibility
+np.random.seed(0)
+
 c = np.random.rand(3,)
 ax1.scatter(odomScanList[minScan]["x"], odomScanList[minScan]["y"], color=c, s=1)
 ax1.scatter(odomScanList[minScan]["pose"][0], odomScanList[minScan]["pose"][1], color=c, s=3)

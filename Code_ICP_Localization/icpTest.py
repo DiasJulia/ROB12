@@ -12,6 +12,8 @@ import time
 import readDatasets as datasets
 import icp
 
+# Define random seed for reproducibility
+np.random.seed(0)
 
 # Reading some data
 scanList = datasets.read_u2is(56)
@@ -19,10 +21,11 @@ scanOriginal = scanList[55]
 scanTruePose = np.array([0.3620, 0.0143, 0.0483])  # Manual estimation for scan 55 of u2is dataset
 
 # Initialise error log
-nb_test = 10
+nb_test = 100
 poseError = np.zeros((3, nb_test))
 
 time_start = time.process_time()
+icp_total_time = 0.0
 for a in range(nb_test):
 
     idref = np.random.randint(50)
@@ -42,7 +45,10 @@ for a in range(nb_test):
     plt.axis("equal")
 
     # perform ICP
+    icp_time_start = time.perf_counter()
     R, t, error = icp.icp(refscan, scan, 200, 1e-7)
+    icp_time_elapsed = time.perf_counter() - icp_time_start
+    icp_total_time += icp_time_elapsed
 
     # Apply motion to scan
     scan = datasets.transform_scan(scan, R, t)
@@ -52,10 +58,11 @@ for a in range(nb_test):
     plt.axis("equal")
     plt.plot(scan["x"], scan["y"], ".g", label='Scan after ICP')
     plt.legend()
-    plt.pause(0.1)
+    # plt.pause(0.1)
 
     # Save figure
-    # plt.savefig("../Figures/icpTest_{:02d}.png".format(a))
+    if a % 10 == 0:
+        plt.savefig("../Figures/icpTest_{:02d}.png".format(a))
 
 
 time_elapsed = time.process_time() - time_start
@@ -63,6 +70,7 @@ tErrors = np.sqrt(np.square(poseError[0, :]) + np.square(poseError[1, :]))
 oErrors = np.sqrt(np.square(poseError[2, :]))
 print("Mean (var) translation error : {:e} ({:e})".format(np.mean(tErrors), np.var(tErrors)))
 print("Mean (var) rotation error : {:e} ({:e})".format(np.mean(oErrors), np.var(oErrors)))
+print("Mean ICP time : {:f}".format(icp_total_time/nb_test))
 print("Mean computation time : {:f}".format(time_elapsed/nb_test))
 print("Press Q in figure to finish...")
 plt.show()
