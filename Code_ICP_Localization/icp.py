@@ -27,8 +27,38 @@ def mean_angle(angleList):
 
     return math.atan2(msin, mcos)
 
+def remove_close_points(dat, minDist):
+    """
+    Remove points that are too close to each other
+    - input
+    dat : 2xN array of points
+    minDist : minimum distance between points
+    - output
+    dat_filt : 2xM array of filtered points
+    """
 
-def icp(model, data, maxIter, thres):
+    # Create a KDTree for the points
+    tree = KDTree(dat.T)
+    index_track = np.zeros(dat.shape[1], dtype=bool)  # Track which points have been removed
+
+    # Choose the reference point and find all points that are closer than minDist
+    for i in range(dat.shape[1]):
+        x = dat[:, i]
+        if index_track[i]:
+            continue
+
+        index = tree.query_ball_point(x, minDist)
+
+        index.remove(i)  # remove the reference point from the list of points to remove
+
+        index_track[index] = True  # mark the points to remove
+
+    # Create the filtered array of points
+    dat_filt = dat[:, ~index_track]
+
+    return dat_filt
+
+def icp(model, data, maxIter, thres, minDist=0.0):
     """
     ICP (iterative closest point) algorithm
     Simple ICP implementation for teaching purpose
@@ -37,6 +67,7 @@ def icp(model, data, maxIter, thres):
     data : scan to align on the model
     maxIter : maximum number of ICP iterations
     thres : threshold to stop ICP when correction is smaller
+    minDist : minimum distance between points to filter, 0.0 means no filtering
     - output
     R : rotation matrix
     t : translation vector
@@ -62,7 +93,12 @@ def icp(model, data, maxIter, thres):
     # ----------------------- TODO ------------------------
     # Filter data points too close to each other
     # Put the result in dat_filt
-    dat_filt = dat
+    if minDist > 0.0:
+        # print(dat.shape[1], "points before filtering, ", end='')
+        dat_filt = remove_close_points(dat, minDist)
+        # print(dat_filt.shape[1], "points after filtering")
+    else:
+        dat_filt = dat
 
     # Initialize transformation to identity
     R = np.eye(2)
