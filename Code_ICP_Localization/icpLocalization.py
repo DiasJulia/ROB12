@@ -41,8 +41,10 @@ ax2.axis([-5.5, 12.5, -12.5, 6.5])
 ax2.set_title('Pose after ICP correction')
 plt.pause(0.1)
 
-minDist = 0.045  # minimum distance between points to filter, 0.0 means no filtering
-r = 0.9  # proportion of points to keep (0.0 to 1.0)
+minDist = 0.0  # minimum distance between points to filter, 0.0 means no filtering
+r = 1.0  # proportion of points to keep (0.0 to 1.0)
+threshold_pairwise = 0.105  # threshold for pairwise distance comparison
+unique_matchings = False  # if True, remove duplicate matchings
 
 time_icp_total = 0.0
 
@@ -52,7 +54,7 @@ for a in range(minScan, maxScan, step):
     s2 = scanList[a+step]
     # perform ICP
     time_icp_start = time.perf_counter()
-    R, t, error = icp.icp(s1, s2, 200, 1e-7, minDist, r)
+    R, t, error = icp.icp(s1, s2, 200, 1e-7, minDist, r, threshold_pairwise, unique_matchings)
     time_icp_elapsed = time.perf_counter() - time_icp_start
     time_icp_total += time_icp_elapsed
 
@@ -72,6 +74,6 @@ print("ICP localization done in {:.2f} ms".format(1000*time_elapsed))
 steps = len(range(minScan, maxScan, step))
 print("Mean ICP time per step: {:.2f} ms".format(1000*time_icp_total/steps))
 
-plt.savefig("../Figures/icp_localization_minDist_{}_r_{}_step_{}.png".format(minDist, r, step))
+plt.savefig("../Figures/icp_localization_minDist_{}_r_{}_step_{}_threshold_{}_{}.png".format(minDist, r, step, threshold_pairwise, unique_matchings))
 print("Press Q in figure to finish...")
 plt.show()
