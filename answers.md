@@ -29,7 +29,7 @@
   Depois do ICP, a pose obtida para o scan 55 é comparada com `scanTruePose`, uma **estimativa manual** da pose verdadeira. Erro de translação = norma euclidiana de $(\Delta x, \Delta y)$; erro de rotação = $|\Delta\theta|$. O script mostra a média e a variância desses erros sobre os `nb_test` testes, além do tempo médio por ICP.
   ⚠️ Como os pontos do scan de referência estão posicionados pela odometria e a "verdade" é manual, o erro medido contém um **viés** que não vem do ICP (ver 0.3).
 - [x] Observação: `nb_test = 10` e o scan de referência é sorteado. O que isso implica para a confiabilidade das medidas?
-  Com só 10 testes e sorteios diferentes a cada execução (scan de referência e perturbação), a média é razoavelmente estável, mas a **variância oscila bastante** entre execuções. Uma execução sozinha não basta para concluir que um filtro melhorou ou piorou algo: é preciso **repetir cada configuração (~3 vezes) e tirar a média**.
+  Com só 10 testes e sorteios diferentes a cada execução (scan de referência e perturbação), a média é razoavelmente estável, mas a **variância oscila bastante** entre execuções. Uma execução sozinha não basta para concluir que um filtro melhorou ou piorou algo: é preciso **repetir cada configuração (~3 vezes) e tirar a média**. *(Isso motivou o protocolo final abaixo.)*
 
 - [x] **Protocolo final adotado** (ajustes no `icpTest.py`):
   - `np.random.seed(0)`: todas as variantes são testadas **nos mesmos sorteios** (mesmos scans de referência e mesmas perturbações), então a comparação é justa e os erros são reprodutíveis;
@@ -138,7 +138,7 @@ Comentários sobre o baseline:
 
 > **Medida de tempo:** o tempo do ICP é medido com `time.perf_counter()` (alta resolução) em volta da chamada `icp.icp(...)`. Ele inclui o custo de qualquer pré-processamento feito dentro de `icp()` (por exemplo, o filtro da Q1). Uma primeira medida com `process_time()` deu 0,007656 s, mas esse valor era um múltiplo exato do "tick" de 15,625 ms do relógio no Windows (0,7656 s = 49 × 15,625 ms): cada chamada de ~5 ms era medida como 0 ou 15,6 ms. Por isso troquei de relógio.
 >
-> Com a seed fixa, os erros são idênticos de uma execução para outra (verificado: duas execuções deram exatamente os mesmos valores). Só o tempo varia ligeiramente.
+> Com a seed fixa, os erros são idênticos de uma execução para outra (verificado: 4 execuções deram exatamente os mesmos valores). Só o tempo varia ligeiramente.
 
 Comentários:
 - Com o protocolo final, o erro continua com o mesmo **viés** (~0,185 m, desvio padrão ~1 cm), coerente com a 0.3.
@@ -180,7 +180,7 @@ Mean computation time : 0.019375
 
 **Escolha do método**
 - *Sequencial:* percorrer os pontos na ordem do laser, comparando cada um com o último ponto mantido. É simples e linear (uma passada), mas só enxerga vizinhos **consecutivos no array**. Dois pontos próximos no espaço e separados no array (quinas, oclusões, um objeto na frente de uma parede) não são detectados.
-- *KDTree (escolhido):* encontra os vizinhos **reais no espaço**, independentemente da ordem de aquisição. Ela custa mais (construção da árvore + uma consulta por ponto), mas o filtro só roda uma vez, antes do loop do ICP, então esse custo é pequeno no tempo total.
+- *KDTree (escolhido):* encontra os vizinhos **reais no espaço**, independentemente da ordem de aquisição. Ela custa mais (construção da árvore + uma consulta por ponto). O filtro roda uma vez só, antes do loop do ICP, mas as medidas mostraram que esse custo não é desprezível: 1,2 a 2,0 ms, ou seja, 20 a 35% do tempo de um ICP (ver Análise).
 
 **Pseudocódigo**
 ```
@@ -196,10 +196,45 @@ dat_filt = dat[:, pontos não removidos]
 O array **não é alterado durante o loop** (só a máscara), então os índices devolvidos pela árvore continuam válidos.
 
 ### Código
-> Colar aqui a versão final de `remove_close_points` e a chamada no TODO de `icp()`, depois de validada.
-
 ```python
-# código final
+def remove_close_points(dat, minDist):
+    """
+    Remove points that are too close to each other
+    - input
+    dat : 2xN array of points
+    minDist : minimum distance between points
+    - output
+    dat_filt : 2xM array of filtered points
+    """
+
+    # Create a KDTree for the points
+    tree = KDTree(dat.T)
+    index_track = np.zeros(dat.shape[1], dtype=bool)  # Track which points have been removed
+
+    # Choose the reference point and find all points that are closer than minDist
+    for i in range(dat.shape[1]):
+        x = dat[:, i]
+        if index_track[i]:
+            continue
+
+        index = tree.query_ball_point(x, minDist)
+
+        index.remove(i)  # remove the reference point from the list of points to remove
+
+        index_track[index] = True  # mark the points to remove
+
+    # Create the filtered array of points
+    dat_filt = dat[:, ~index_track]
+
+    return dat_filt
+```
+
+Chamada no TODO de `icp()` (novo parâmetro `minDist=0.0`, onde 0 = sem filtro):
+```python
+    if minDist > 0.0:
+        dat_filt = remove_close_points(dat, minDist)
+    else:
+        dat_filt = dat
 ```
 
 Pendências:
@@ -301,38 +336,17 @@ Mean computation time : 0.018594
 - O que define um "melhor" matching?
 - ...
 
+**Decisão de implementação: cálculo do `meandist`**
+
+O `meandist` é calculado sobre **todos os pares**, antes do corte (`meandist = np.mean(distance)`, logo após o `tree.query`). Ele tem dois papéis:
+- **Critério de parada** (`abs(olddist - meandist) < thres`): só precisa detectar que o alinhamento parou de mudar. Quando a transformação se estabiliza, os pontos param de se mover e **todas** as distâncias se estabilizam, sejam as dos pares mantidos ou as de todos os pares. As duas definições funcionam para parar o loop.
+- **Residual devolvido/impresso:** calculado sobre todos os pares, ele mantém **a mesma definição do baseline** e continua comparável entre valores de r. Se fosse calculado só sobre os pares mantidos, ficaria coerente com o critério minimizado pelo SVD, mas **diminuiria artificialmente** com r, porque descartar as maiores distâncias baixa a média mesmo sem melhorar o alinhamento. É o mesmo efeito observado na Q1 com o filtro de pontos.
+
+Mesmo assim, o residual é só um indicador secundário. A comparação entre valores de r se apoia no **erro de pose** medido pelo `icpTest`.
+
 ### Código
 ```python
-def remove_close_points(dat, minDist):
-    """
-    Remove points that are too close to each other
-    - input
-    dat : 2xN array of points
-    minDist : minimum distance between points
-    - output
-    dat_filt : 2xM array of filtered points
-    """
-
-    # Create a KDTree for the points
-    tree = KDTree(dat.T)
-    index_track = np.zeros(dat.shape[1], dtype=bool)  # Track which points have been removed
-
-    # Choose the reference point and find all points that are closer than minDist
-    for i in range(dat.shape[1]):
-        x = dat[:, i]
-        if index_track[i]:
-            continue
-
-        index = tree.query_ball_point(x, minDist)
-
-        index.remove(i)  # remove the reference point from the list of points to remove
-
-        index_track[index] = True  # mark the points to remove
-
-    # Create the filtered array of points
-    dat_filt = dat[:, ~index_track]
-
-    return dat_filt
+# colar aqui o trecho de dat_matched / index
 ```
 
 ### Resultados
